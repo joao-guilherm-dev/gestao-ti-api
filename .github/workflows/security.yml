@@ -1,0 +1,97 @@
+name: Segurança
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "23 9 * * 1" # toda segunda: pega vulnerabilidades novas em código parado
+
+permissions:
+  contents: read
+
+concurrency:
+  group: seguranca-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # Binários oficiais com versão e checksum fixos: uma tag adulterada não entra no CI.
+  GITLEAKS_VERSION: 8.30.1
+  GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+  TRIVY_VERSION: 0.77.0
+  TRIVY_SHA256: c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6
+  SEMGREP_VERSION: 1.190.0
+  # PRs do Dependabot e de forks têm token só de leitura: escaneiam, mas não enviam à aba Security.
+  PODE_ENVIAR: ${{ github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]') }}
+
+jobs:
+  gitleaks:
+    name: Segredos (Gitleaks)
+    runs-on: ubuntu-latest
+    permissions: { contents: read, security-events: write }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { fetch-depth: 0, persist-credentials: false } # histórico inteiro
+      - name: Instalar
+        run: |
+          curl -fsSL -o /tmp/g.tgz "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          echo "$GITLEAKS_SHA256  /tmp/g.tgz" | sha256sum -c
+          sudo tar xzf /tmp/g.tgz -C /usr/local/bin gitleaks
+      - name: Escanear (qualquer segredo reprova)
+        run: gitleaks git . --redact --verbose --no-banner --report-format sarif --report-path gitleaks.sarif
+      - if: ${{ !cancelled() && env.PODE_ENVIAR == 'true' && hashFiles('gitleaks.sarif') != '' }}
+        uses: github/codeql-action/upload-sarif@faf3e3d1797bc5b1e86869552ce4a683cbc8d678 # v4.39.7
+        with: { sarif_file: gitleaks.sarif, category: gitleaks }
+
+  semgrep:
+    name: Código (Semgrep)
+    runs-on: ubuntu-latest
+    permissions: { contents: read, security-events: write }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with: { python-version: "3.12" }
+      - run: pip install "semgrep==$SEMGREP_VERSION"
+      - name: Escanear
+        run: |
+          semgrep scan --metrics off \
+            --config p/python --config p/security-audit --config p/github-actions --config p/dockerfile \
+            --sarif-output semgrep.sarif --json-output semgrep.json
+      - if: ${{ !cancelled() && env.PODE_ENVIAR == 'true' && hashFiles('semgrep.sarif') != '' }}
+        uses: github/codeql-action/upload-sarif@faf3e3d1797bc5b1e86869552ce4a683cbc8d678 # v4.39.7
+        with: { sarif_file: semgrep.sarif, category: semgrep }
+      - name: Reprovar se houver falha grave
+        run: |
+          jq -r '.results[] | select(.extra.severity == "ERROR") | "\(.path):\(.start.line) \(.check_id)"' semgrep.json | tee graves.txt
+          test ! -s graves.txt
+
+  trivy:
+    name: Imagem Docker (Trivy)
+    runs-on: ubuntu-latest
+    permissions: { contents: read, security-events: write }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: Instalar
+        run: |
+          curl -fsSL -o /tmp/t.tgz "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
+          echo "$TRIVY_SHA256  /tmp/t.tgz" | sha256sum -c
+          sudo tar xzf /tmp/t.tgz -C /usr/local/bin trivy
+      - run: docker build -t app:scan .
+      - name: Escanear a imagem
+        run: trivy image --scanners vuln --format json -o trivy.json app:scan
+      - run: trivy convert --format sarif -o trivy.sarif trivy.json
+      - if: ${{ !cancelled() && env.PODE_ENVIAR == 'true' && hashFiles('trivy.sarif') != '' }}
+        uses: github/codeql-action/upload-sarif@faf3e3d1797bc5b1e86869552ce4a683cbc8d678 # v4.39.7
+        with: { sarif_file: trivy.sarif, category: trivy }
+      - name: Reprovar se houver falha alta ou crítica com correção disponível
+        run: |
+          jq -r '.Results[]?.Vulnerabilities[]?
+            | select((.Severity == "HIGH" or .Severity == "CRITICAL") and (.FixedVersion // "") != "")
+            | "\(.Severity) \(.VulnerabilityID) \(.PkgName) \(.InstalledVersion) -> \(.FixedVersion)"' \
+            trivy.json | sort -u | tee graves.txt
+          test ! -s graves.txt
+      - name: Configuração do Dockerfile
+        if: ${{ !cancelled() }}
+        run: trivy config --severity HIGH,CRITICAL --exit-code 1 .
