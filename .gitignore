@@ -1,0 +1,32 @@
+# Ambiente virtual
+venv/
+env/
+.venv/
+
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+.coverage
+coverage.xml
+htmlcov/
+
+# Banco de dados local
+*.db
+*.sqlite3
+
+# Variáveis de ambiente / segredos
+.env
+
+# Editor
+.vscode/
+
+# Produção
+.env.*
+!.env.example
+!.env.prod.example
+deploy/certs/
+backups/
+.deploy.lock
+.deploy-failed

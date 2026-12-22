@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Painel · Gestão de TI</title>
+<style>
+  :root { color-scheme: light dark; --bg:#f4f6f5; --card:#fff; --ink:#17211d; --mute:#5b6963; --line:#d9e0dc;
+          --main:#0b6b4f; --bad:#b3261e; --warn:#8a5a00; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#101513; --card:#19201d; --ink:#e8eeeb; --mute:#9baaa3; --line:#2c3732; --main:#4cc79c; --bad:#ff8a80; --warn:#f0bb5a; } }
+  * { box-sizing:border-box }
+  [hidden] { display:none !important }
+  body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.5 system-ui,sans-serif }
+  header, main { max-width:1100px; margin:auto; padding:20px }
+  header { display:flex; align-items:center; gap:16px; flex-wrap:wrap }
+  h1 { font-size:1.35rem; margin:0; flex:1 } h2 { font-size:1.05rem; margin:0 0 12px }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:18px }
+  .grid { display:grid; gap:14px; grid-template-columns:repeat(auto-fit,minmax(210px,1fr)); margin-bottom:14px }
+  .num { font-size:2rem; font-weight:650; font-variant-numeric:tabular-nums; line-height:1.2 }
+  .mute { color:var(--mute); font-size:.9rem } .bad { color:var(--bad); font-weight:600 } .warn { color:var(--warn) }
+  .row { display:grid; grid-template-columns:8.5em 1fr 2.5em; gap:8px; align-items:center; margin:6px 0; font-size:.92rem }
+  .row b { text-align:right; font-variant-numeric:tabular-nums } .row span { overflow-wrap:anywhere }
+  .bar { height:10px; border-radius:3px; background:var(--main); min-width:2px }
+  .scroll { overflow-x:auto } table { width:100%; border-collapse:collapse; font-size:.92rem }
+  th,td { text-align:left; padding:9px 10px; border-bottom:1px solid var(--line); white-space:nowrap }
+  td:nth-child(2) { white-space:normal; min-width:200px } th { color:var(--mute); font-weight:600 }
+  form { max-width:340px; margin:8vh auto; display:grid; gap:12px } label { display:grid; gap:4px }
+  input,button { font:inherit; padding:9px 12px; border-radius:6px; border:1px solid var(--line); background:var(--card); color:inherit }
+  button { cursor:pointer } form button { background:var(--main); color:var(--card); border:0; font-weight:600 }
+</style>
+</head>
+<body>
+<header><h1>Gestão de TI</h1><span id="hora" class="mute" role="status"></span><button id="sair" hidden>Sair</button></header>
+<main>
+  <form id="login" class="card">
+    <h2>Entrar</h2>
+    <label>Usuário ou e-mail <input name="username" autocomplete="username" required></label>
+    <label>Senha <input name="password" type="password" autocomplete="current-password" required></label>
+    <button>Entrar</button><div id="erro" class="bad" role="alert"></div>
+  </form>
+  <div id="painel" hidden>
+    <div class="grid">
+      <div class="card"><div class="mute">Em aberto</div><div class="num" id="abertos"></div></div>
+      <div class="card"><div class="mute">SLA estourado</div><div class="num" id="atrasados"></div></div>
+      <div class="card"><div class="mute">Resolvidos no prazo (30 dias)</div><div class="num" id="sla"></div></div>
+      <div class="card"><div class="mute">Tempo médio de solução (30 dias)</div><div class="num" id="tempo"></div></div>
+    </div>
+    <div class="grid">
+      <div class="card"><h2>Abertos por prioridade</h2><div id="prioridade"></div></div>
+      <div class="card"><h2>Abertos por técnico</h2><div id="tecnico"></div></div>
+      <div class="card"><h2>Ativos</h2><div id="ativos"></div></div>
+    </div>
+    <div class="card"><h2>Últimos chamados</h2><div class="scroll"><table>
+      <thead><tr><th>Nº</th><th>Título</th><th>Prioridade</th><th>Status</th><th>Prazo</th></tr></thead>
+      <tbody id="lista"></tbody></table></div></div>
+  </div>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const NOMES = { critica:"Crítica", alta:"Alta", media:"Média", baixa:"Baixa", aberto:"Aberto", em_andamento:"Em andamento",
+  aguardando:"Aguardando", resolvido:"Resolvido", fechado:"Fechado", em_uso:"Em uso", em_estoque:"Em estoque",
+  manutencao:"Manutenção", baixado:"Baixado" };
+const nome = k => NOMES[k] || k;
+let token = null, timer = null;  // token só na memória: recarregar a página pede login de novo
+
+// Sempre textContent: título de chamado é texto de usuário, nunca HTML.
+function el(tag, texto, classe) { const e = document.createElement(tag); if (texto != null) e.textContent = texto; if (classe) e.className = classe; return e; }
+
+function barras(id, dados, ordem) {
+  const itens = ordem ? ordem.map(k => [k, dados[k] || 0]) : Object.entries(dados).sort((a, b) => b[1] - a[1]);
+  const max = Math.max(1, ...itens.map(i => i[1]));
+  $(id).replaceChildren(...itens.map(([k, n]) => {
+    const r = el("div", null, "row"), trilho = el("div"), b = el("div", null, "bar");
+    b.style.width = 100 * n / max + "%"; trilho.append(b); r.append(el("span", nome(k)), trilho, el("b", n)); return r;
+  }));
+}
+
+function prazo(t) {
+  if (["resolvido", "fechado"].includes(t.status)) return t.resolution_breached ? ["Fora do prazo", "bad"] : ["No prazo", "mute"];
+  if (t.resolution_breached) return ["Estourado", "bad"];
+  if (t.sla_paused) return ["Pausado", "mute"];
+  const min = Math.max(0, Math.round((new Date(t.resolution_due) - Date.now()) / 60000));
+  return [min >= 60 ? `${Math.floor(min / 60)}h ${min % 60}min` : `${min} min`, min < 60 ? "warn" : ""];
+}
+
+async function api(path) {
+  const r = await fetch(path, { headers: { Authorization: "Bearer " + token } });
+  if (r.status === 401) { sair("Sessão expirada. Entre de novo."); throw null; }
+  if (r.status === 403) { sair("O painel é só para a equipe de TI."); throw null; }
+  if (!r.ok) throw new Error(r.status);
+  return r.json();
+}
+
+async function atualizar() {
+  try {
+    const [d, t] = await Promise.all([api("/dashboard"), api("/tickets?limit=12")]);
+    $("abertos").textContent = Object.values(d.open_by_priority).reduce((a, b) => a + b, 0);
+    $("atrasados").textContent = d.overdue; $("atrasados").classList.toggle("bad", d.overdue > 0);
+    $("sla").textContent = d.sla_compliance_30d == null ? "–" : d.sla_compliance_30d.toLocaleString("pt-BR") + "%";
+    $("tempo").textContent = d.avg_resolution_hours_30d == null ? "–" : d.avg_resolution_hours_30d.toLocaleString("pt-BR") + " h";
+    barras("prioridade", d.open_by_priority, ["critica", "alta", "media", "baixa"]);
+    barras("tecnico", d.open_by_technician); barras("ativos", d.assets_by_status);
+    $("lista").replaceChildren(...t.items.map(x => {
+      const tr = el("tr"); tr.append(el("td", x.id), el("td", x.title), el("td", nome(x.priority)), el("td", nome(x.status)), el("td", ...prazo(x))); return tr;
+    }));
+    $("login").hidden = true; $("painel").hidden = $("sair").hidden = false;
+    $("hora").textContent = "Atualizado às " + new Date().toLocaleTimeString("pt-BR");
+  } catch (e) { if (e) $("hora").textContent = "Sem conexão com a API. Tentando de novo…"; }
+}
+
+function sair(msg = "") {
+  clearInterval(timer); token = null; $("login").hidden = false; $("painel").hidden = $("sair").hidden = true;
+  $("hora").textContent = ""; $("erro").textContent = msg;
+}
+
+$("sair").onclick = () => sair();
+$("login").onsubmit = async ev => {
+  ev.preventDefault(); $("erro").textContent = "";
+  try {
+    const r = await fetch("/auth/login", { method: "POST", body: new URLSearchParams(new FormData(ev.target)) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) { $("erro").textContent = r.status === 429 ? "Muitas tentativas. Espere um minuto." : j.detail || "Não foi possível entrar."; return; }
+    token = j.access_token; ev.target.reset(); await atualizar();
+    if (token) timer = setInterval(atualizar, 10000);
+  } catch { $("erro").textContent = "Sem conexão com a API."; }
+};
+</script>
+</body>
+</html>

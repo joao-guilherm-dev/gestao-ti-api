@@ -1,0 +1,23 @@
+# Desenvolvimento: API + PostgreSQL. Produção: docker-compose.prod.yml
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: gestao_ti
+      POSTGRES_PASSWORD: dev
+      POSTGRES_DB: gestao_ti
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U gestao_ti"]
+      interval: 3s
+      retries: 10
+  api:
+    build: .
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      ENVIRONMENT: development
+      DATABASE_URL: postgresql+psycopg://gestao_ti:dev@db:5432/gestao_ti
+      ADMIN_PASSWORD: Admin1234
+    ports:
+      - "127.0.0.1:8000:8000"

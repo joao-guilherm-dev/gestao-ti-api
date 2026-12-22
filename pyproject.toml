@@ -1,0 +1,23 @@
+[project]
+name = "gestao-ti-api"
+version = "1.0.0"
+description = "API REST de gestão de TI (FastAPI): chamados com SLA, inventário de ativos e usuários"
+requires-python = ">=3.10"
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.coverage.run]
+source = ["app"]
+
+[tool.coverage.report]
+show_missing = true
+fail_under = 90

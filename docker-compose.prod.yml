@@ -1,0 +1,105 @@
+# Stack de produção: Nginx (HTTPS) -> API -> PostgreSQL + backup automático.
+# Só o Nginx publica portas. Uso: ver docs em deploy/README.md
+name: gestao-ti
+
+services:
+  nginx:
+    image: nginx:stable-alpine
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      HTTPS_PORT: ${HTTPS_PORT:-8443}
+      NGINX_ENVSUBST_FILTER: HTTPS_PORT
+    ports:
+      - "${BIND_ADDR:-127.0.0.1}:${HTTP_PORT:-8080}:80"
+      - "${BIND_ADDR:-127.0.0.1}:${HTTPS_PORT:-8443}:443"
+    volumes:
+      - ./deploy/nginx/default.conf.template:/etc/nginx/templates/default.conf.template:ro
+      - ./deploy/certs:/etc/nginx/certs:ro
+    networks: [frontend]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 64m
+    logging: &logging
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+
+  api:
+    image: ${API_IMAGE:-ghcr.io/joao-guilherm-dev/gestao-ti-api:latest}
+    build: .
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      ENVIRONMENT: production
+      SECRET_KEY: ${SECRET_KEY:?rode ./deploy/setup.sh}
+      DATABASE_URL: postgresql+psycopg://gestao_ti:${POSTGRES_PASSWORD:?rode ./deploy/setup.sh}@db:5432/gestao_ti
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@example.com}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      # Confia no X-Forwarded-For porque só o Nginx alcança a API,
+      # e ele sobrescreve o header (o cliente não consegue forjar o IP).
+      FORWARDED_ALLOW_IPS: "*"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/ready', timeout=2)"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 20s
+    networks: [frontend, backend]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    logging: *logging
+
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: gestao_ti
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: gestao_ti
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U gestao_ti -d gestao_ti"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks: [backend]
+    mem_limit: 256m
+    logging: *logging
+
+  backup:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    init: true
+    depends_on:
+      api:
+        condition: service_healthy
+    entrypoint: ["sh", "/scripts/backup.sh"]
+    command: ["loop"]
+    environment:
+      PGHOST: db
+      PGUSER: gestao_ti
+      PGDATABASE: gestao_ti
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      BACKUP_INTERVAL_SECONDS: ${BACKUP_INTERVAL_SECONDS:-86400}
+      BACKUP_KEEP_DAYS: ${BACKUP_KEEP_DAYS:-7}
+    volumes:
+      - ./deploy/backup.sh:/scripts/backup.sh:ro
+      - ./backups:/backups
+    networks: [backend]
+    mem_limit: 64m
+    logging: *logging
+
+networks:
+  frontend:
+  backend:
+    internal: true # banco sem acesso à internet
+
+volumes:
+  pgdata:
