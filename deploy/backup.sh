@@ -6,6 +6,11 @@ DIR="${BACKUP_DIR:-/backups}"
 
 backup() {
   file="$DIR/gestao_ti_$(date -u +%Y%m%dT%H%M%SZ).dump"
+  # Dois backups no mesmo segundo teriam o mesmo nome: nunca sobrescreve.
+  while [ -e "$file" ]; do
+    sleep 1
+    file="$DIR/gestao_ti_$(date -u +%Y%m%dT%H%M%SZ).dump"
+  done
   # Só ganha o nome final se o dump terminar e puder ser lido.
   if pg_dump -Fc -f "$file.tmp" && pg_restore --list "$file.tmp" >/dev/null; then
     mv "$file.tmp" "$file"

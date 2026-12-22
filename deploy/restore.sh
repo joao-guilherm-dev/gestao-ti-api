@@ -15,10 +15,10 @@ if [[ "${2:-}" != "--yes" ]]; then
   [[ "$ok" == "restaurar" ]] || { echo "Cancelado."; exit 1; }
 fi
 
-# Cópia do estado atual antes de mexer, para poder voltar atrás.
-"${compose[@]}" exec -T backup sh /scripts/backup.sh once
-"${compose[@]}" stop api
 trap '"${compose[@]}" start api' EXIT
+"${compose[@]}" stop api
+# Cópia do estado atual (com a API já parada), para poder voltar atrás.
+"${compose[@]}" exec -T backup sh /scripts/backup.sh once
 # Transação única: ou restaura tudo, ou não muda nada.
 "${compose[@]}" exec -T backup \
   pg_restore --clean --if-exists --no-owner --single-transaction -d gestao_ti "/backups/$file"
