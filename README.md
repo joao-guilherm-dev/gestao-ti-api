@@ -1,6 +1,7 @@
 # API de Gestão de TI
 
 [![CI](https://github.com/joao-guilherm-dev/gestao-ti-api/actions/workflows/ci.yml/badge.svg)](https://github.com/joao-guilherm-dev/gestao-ti-api/actions/workflows/ci.yml)
+[![Segurança](https://github.com/joao-guilherm-dev/gestao-ti-api/actions/workflows/security.yml/badge.svg)](https://github.com/joao-guilherm-dev/gestao-ti-api/actions/workflows/security.yml)
 
 API REST para uma equipe de suporte: **chamados com SLA**, **inventário de ativos** e **usuários
 com perfis de acesso**, com painel web e stack de produção (Nginx, HTTPS, PostgreSQL e backup).
@@ -97,6 +98,19 @@ sobe a stack de produção inteira, testa HTTPS, login, backup e restore, e só 
 - Chamado de outra pessoa responde 404, para não revelar que existe
 - Logs e trilha de auditoria em JSON com `X-Request-ID`, sem senhas
 - Container sem root, sistema de arquivos somente leitura, banco sem porta exposta
+
+### Varredura automática
+
+A cada push e PR, e toda segunda-feira (`.github/workflows/security.yml`):
+
+| Ferramenta | O que procura | Reprova o CI quando |
+|---|---|---|
+| Gitleaks | senhas e chaves no código e em todo o histórico | encontra qualquer uma |
+| Semgrep | falhas no código, no Dockerfile e nos workflows | a severidade é ERROR |
+| Trivy | vulnerabilidades na imagem e no Dockerfile | é alta ou crítica e já tem correção |
+
+O restante aparece na aba *Security* sem travar o CI. As Actions são fixadas por commit, e os
+scanners, por versão e checksum.
 
 ## Próximos passos
 
